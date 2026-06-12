@@ -1,0 +1,156 @@
+import random
+from collections import defaultdict
+import re
+
+class MarkovChain:
+    """
+    A Markov chain text generator that learns transition probabilities from a corpus.
+    Supports both character-based and word-based generation.
+    """
+
+    def __init__(self, order=2, mode='char'):
+        """
+        Initialize the Markov chain.
+
+        :param order: Number of previous items (characters or words) used for prediction.
+        :param mode: Either 'char' (character-level) or 'word' (word-level).
+        """
+        self.order = order
+        self.mode = mode
+        self.model = defaultdict(lambda: defaultdict(int))  # {context: {next_item: count}}
+        self.start_contexts = []  # List of contexts that can start a sentence
+
+    def _tokenize(self, text):
+        """Convert the input text into a list of tokens (characters or words)."""
+        if self.mode == 'char':
+            # Character-level: keep all characters including spaces and newlines
+            return list(text)
+        elif self.mode == 'word':
+            # Word-level: split on whitespace, preserve basic punctuation
+            # This simple regex splits on whitespace but keeps punctuation attached to words.
+            return re.findall(r'\S+|\s+', text)
+        else:
+            raise ValueError("Mode must be 'char' or 'word'.")
+
+    def train(self, text):
+        """
+        Build the Markov model from the given text.
+
+        :param text: A string containing the training corpus.
+        """
+        tokens = self._tokenize(text)
+        if len(tokens) < self.order + 1:
+            raise ValueError(f"Text too short for order {self.order}. Need at least {self.order + 1} tokens.")
+
+        # Slide a window over the tokens
+        for i in range(len(tokens) - self.order):
+            context = tuple(tokens[i:i + self.order])
+            next_token = tokens[i + self.order]
+
+            self.model[context][next_token] += 1
+
+            # Record the first 'order' tokens as a possible start context
+            if i == 0:
+                self.start_contexts.append(context)
+
+        # Ensure we have at least one start context
+        if not self.start_contexts and self.model:
+            # Fallback: use any context from the model
+            self.start_contexts = list(self.model.keys())
+
+    def _choose_next(self, context):
+        """
+        Given a context tuple, pick the next token based on learned probabilities.
+        If the context is not found, gradually drop tokens from the left (backoff).
+        """
+        if not self.model:
+            raise RuntimeError("Model not trained. Call train() first.")
+
+        while context:
+            if context in self.model:
+                # Weighted random choice using the counts
+                choices = list(self.model[context].keys())
+                weights = list(self.model[context].values())
+                return random.choices(choices, weights=weights)[0]
+            else:
+                # Backoff: remove the first token from the context
+                context = context[1:]
+
+        # Ultimate fallback: choose a random token from the entire model
+        all_next_tokens = [token for next_dict in self.model.values() for token in next_dict]
+        if not all_next_tokens:
+            return ''
+        return random.choice(all_next_tokens)
+
+    def generate(self, length=100, seed_text=None):
+        """
+        Generate text of a specified length (characters or words).
+
+        :param length: Number of tokens (characters or words) to generate.
+        :param seed_text: Optional starting text (string). If provided, its last 'order'
+                          tokens are used as the initial context.
+        :return: Generated string.
+        """
+        if not self.model:
+            raise RuntimeError("Model not trained. Call train() first.")
+
+        # Initialize the context
+        if seed_text:
+            seed_tokens = self._tokenize(seed_text)
+            if len(seed_tokens) < self.order:
+                raise ValueError(f"Seed text must have at least {self.order} tokens.")
+            context = tuple(seed_tokens[-self.order:])
+            output = seed_tokens[:]  # start with the full seed tokens
+        else:
+            # Pick a random start context from the recorded ones
+            context = random.choice(self.start_contexts)
+            output = list(context)
+
+        # Generate until desired length
+        for _ in range(length):
+            next_token = self._choose_next(context)
+            if next_token == '':
+                break
+            output.append(next_token)
+            # Update context: drop the first token, append the new one
+            context = tuple(output[-self.order:])
+
+        # Join tokens back into a string
+        if self.mode == 'char':
+            return ''.join(output)
+        else:  # word mode
+            return ''.join(output)  # tokens already include spaces in word mode
+
+# ----------------------------------------------------------------------
+# Demonstration
+if __name__ == "__main__":
+    # Example training text (you can replace it with any file content)
+    training_corpus = (
+        "The quick brown fox jumps over the lazy dog. "
+        "The dog barks, and the fox runs away. "
+        "Quickly, the brown fox jumps again. "
+        "A lazy dog sleeps under the moon."
+    )
+
+    # 1. Character-level model (order 2)
+    print("=== Character-level Markov Chain (order 2) ===")
+    char_model = MarkovChain(order=2, mode='char')
+    char_model.train(training_corpus)
+    generated_char = char_model.generate(length=200)
+    print(generated_char)
+    print("\n")
+
+    # 2. Word-level model (order 1)
+    print("=== Word-level Markov Chain (order 1) ===")
+    word_model = MarkovChain(order=1, mode='word')
+    word_model.train(training_corpus)
+    generated_word = word_model.generate(length=30)
+    print(generated_word)
+    print("\n")
+
+    # 3. Generate with a seed phrase (word-level, order 2)
+    print("=== Word-level with seed 'brown fox' (order 2) ===")
+    word_model2 = MarkovChain(order=2, mode='word')
+    word_model2.train(training_corpus)
+    seeded = word_model2.generate(length=20, seed_text="brown fox")
+    print(seeded)
